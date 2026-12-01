@@ -232,7 +232,7 @@ class AntiExfilNativeBackend:
             ) != 1:
                 raise AntiExfilNativeError("native anti-exfil signing failed")
             # The nonce is deterministic and same-rho retries are allowed, so a
-            # faulty signature beside a correct one on the same nonce would
+            # faulty signature beside a correct one on the same nonce can
             # reveal the key. Run the host's checks on our own values first.
             if (
                 self._library.secp256k1_ecdsa_anti_exfil_host_commit(
@@ -244,10 +244,11 @@ class AntiExfilNativeBackend:
                 or self._library.secp256k1_ec_pubkey_create(
                     self._context, pubkey, secret
                 ) != 1
-                or self._library.secp256k1_anti_exfil_host_verify(
-                    self._context, signature, message, pubkey, randomness, opening
-                ) != 1
             ):
+                raise AntiExfilNativeError("native self-check setup failed")
+            if self._library.secp256k1_anti_exfil_host_verify(
+                self._context, signature, message, pubkey, randomness, opening
+            ) != 1:
                 raise AntiExfilNativeError("native anti-exfil signature failed self-check")
             if self._library.secp256k1_ecdsa_signature_serialize_compact(
                 self._context, serialized, signature

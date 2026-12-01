@@ -85,13 +85,24 @@ def test_pinned_native_vectors_and_fail_closed_inputs():
     not NATIVE_LIBRARY or not Path(NATIVE_LIBRARY).is_file(),
     reason=f"set {NATIVE_LIBRARY_ENV} to the pinned native library",
 )
-def test_faulty_signature_is_withheld(monkeypatch):
+@pytest.mark.parametrize(
+    "fault",
+    ["flip_r", "flip_s", "wrong_randomness"],
+)
+def test_faulty_signature_is_withheld(monkeypatch, fault):
+    # flip_r and wrong_randomness fail the nonce commitment check; flip_s
+    # passes it and fails ordinary ECDSA verification.
     with AntiExfilNativeBackend(Path(NATIVE_LIBRARY)) as backend:
         native_sign = backend._library.secp256k1_anti_exfil_sign
 
         def faulty_sign(context, signature, message, secret, randomness):
+            if fault == "wrong_randomness":
+                randomness = (ctypes.c_ubyte * 32).from_buffer_copy(bytes(32))
             result = native_sign(context, signature, message, secret, randomness)
-            signature[0] ^= 1
+            if fault == "flip_r":
+                signature[0] ^= 1
+            elif fault == "flip_s":
+                signature[32] ^= 1
             return result
 
         monkeypatch.setattr(backend._library, "secp256k1_anti_exfil_sign", faulty_sign)
