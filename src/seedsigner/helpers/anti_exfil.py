@@ -126,6 +126,21 @@ class AntiExfilNativeBackend:
             _BytePointer,
         ]
         library.secp256k1_anti_exfil_sign.restype = ctypes.c_int
+        library.secp256k1_ec_pubkey_create.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            _BytePointer,
+        ]
+        library.secp256k1_ec_pubkey_create.restype = ctypes.c_int
+        library.secp256k1_anti_exfil_host_verify.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            _BytePointer,
+            ctypes.c_void_p,
+            _BytePointer,
+            ctypes.c_void_p,
+        ]
+        library.secp256k1_anti_exfil_host_verify.restype = ctypes.c_int
         library.secp256k1_ecdsa_signature_serialize_compact.argtypes = [
             ctypes.c_void_p,
             _BytePointer,
@@ -192,7 +207,11 @@ class AntiExfilNativeBackend:
     def sign(
         self, secret_key: bytes, message_hash: bytes, host_randomness: bytes
     ) -> bytes:
-        """Return a 64-byte compact anti-exfil signature for protocol message 4."""
+        """Return a 64-byte compact anti-exfil signature for protocol message 4.
+
+        The signature is checked as the host will check it before it is
+        returned; a signature that fails raises AntiExfilNativeError.
+        """
 
         self._require_context()
         secret = _input_buffer(secret_key, 32, "secret key")
@@ -200,6 +219,9 @@ class AntiExfilNativeBackend:
         randomness = _input_buffer(host_randomness, 32, "host randomness")
         signature = (_Byte * OPAQUE_STRUCT_SIZE)()
         serialized = (_Byte * 64)()
+        commitment = (_Byte * 32)()
+        opening = (_Byte * OPAQUE_STRUCT_SIZE)()
+        pubkey = (_Byte * OPAQUE_STRUCT_SIZE)()
         try:
             if self._library.secp256k1_anti_exfil_sign(
                 self._context,
@@ -209,6 +231,24 @@ class AntiExfilNativeBackend:
                 randomness,
             ) != 1:
                 raise AntiExfilNativeError("native anti-exfil signing failed")
+            # The nonce is deterministic and same-rho retries are allowed, so a
+            # faulty signature beside a correct one on the same nonce would
+            # reveal the key. Run the host's checks on our own values first.
+            if (
+                self._library.secp256k1_ecdsa_anti_exfil_host_commit(
+                    self._context, commitment, randomness
+                ) != 1
+                or self._library.secp256k1_ecdsa_anti_exfil_signer_commit(
+                    self._context, opening, message, secret, commitment
+                ) != 1
+                or self._library.secp256k1_ec_pubkey_create(
+                    self._context, pubkey, secret
+                ) != 1
+                or self._library.secp256k1_anti_exfil_host_verify(
+                    self._context, signature, message, pubkey, randomness, opening
+                ) != 1
+            ):
+                raise AntiExfilNativeError("native anti-exfil signature failed self-check")
             if self._library.secp256k1_ecdsa_signature_serialize_compact(
                 self._context, serialized, signature
             ) != 1:
@@ -217,3 +257,4 @@ class AntiExfilNativeBackend:
         finally:
             _clear(secret)
             _clear(signature)
+            _clear(opening)

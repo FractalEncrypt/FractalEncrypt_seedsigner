@@ -79,3 +79,21 @@ def test_pinned_native_vectors_and_fail_closed_inputs():
 
     with pytest.raises(AntiExfilUnavailableError, match="backend is closed"):
         backend.sign(SECRET, MESSAGE, HOST_RANDOMNESS)
+
+
+@pytest.mark.skipif(
+    not NATIVE_LIBRARY or not Path(NATIVE_LIBRARY).is_file(),
+    reason=f"set {NATIVE_LIBRARY_ENV} to the pinned native library",
+)
+def test_faulty_signature_is_withheld(monkeypatch):
+    with AntiExfilNativeBackend(Path(NATIVE_LIBRARY)) as backend:
+        native_sign = backend._library.secp256k1_anti_exfil_sign
+
+        def faulty_sign(context, signature, message, secret, randomness):
+            result = native_sign(context, signature, message, secret, randomness)
+            signature[0] ^= 1
+            return result
+
+        monkeypatch.setattr(backend._library, "secp256k1_anti_exfil_sign", faulty_sign)
+        with pytest.raises(AntiExfilNativeError, match="failed self-check"):
+            backend.sign(SECRET, MESSAGE, HOST_RANDOMNESS)
